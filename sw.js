@@ -43,15 +43,29 @@ self.addEventListener('fetch', e => {
   e.respondWith(servir(ruta, e.request));
 });
 
+// con una red inestable un archivo puede cortarse: se reintenta tres veces antes de darlo por perdido
+async function traerCifrado(url) {
+  let ultimo = null;
+  for (let k = 0; k < 4; k++) {
+    try {
+      const r = await fetch(url, k ? { cache: 'reload' } : {});
+      if (r.status === 404) return null;
+      if (r.ok) return await r.arrayBuffer();
+      ultimo = new Error('HTTP ' + r.status);
+    } catch (err) { ultimo = err; }
+    await new Promise(ok => setTimeout(ok, 800 * (k + 1)));
+  }
+  throw ultimo;
+}
+
 async function servir(ruta, peticion) {
   const aEntrada = () => peticion.mode === 'navigate' ? Response.redirect(BASE, 302) : new Response('Falta la contraseña', { status: 401 });
   const k = await leer();
   if (!k) return aEntrada();
   let cuerpo = medios.get(ruta);
   if (!cuerpo) {
-    const r = await fetch(BASE + 'c/' + ruta.split('/').map(encodeURIComponent).join('/') + '.bin');
-    if (!r.ok) return new Response('No existe', { status: 404 });
-    const b = await r.arrayBuffer();
+    const b = await traerCifrado(BASE + 'c/' + ruta.split('/').map(encodeURIComponent).join('/') + '.bin');
+    if (!b) return new Response('No existe', { status: 404 });
     try { cuerpo = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(b, 0, 12) }, k, new Uint8Array(b, 12)); }
     catch (err) { llave = null; await guardar(null); return aEntrada(); }      // la contraseña cambió: se vuelve a pedir
     if (/\.(mp4|webm)$/.test(ruta)) { medios.set(ruta, cuerpo); if (medios.size > 6) medios.delete(medios.keys().next().value); }
