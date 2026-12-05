@@ -58,13 +58,22 @@ async function traerCifrado(url) {
   throw ultimo;
 }
 
+// los datos 3D pesan decenas de MB: se bajan de dos en dos, así las fotos de la lámina no esperan detrás de ellos
+let pesadosActivos = 0; const colaPesados = [];
+const esPesado = ruta => /^datos3d\/|^motor\/(mesa|aula)3d\.js$/.test(ruta);
+const turnoPesado = () => new Promise(ok => { if (pesadosActivos < 2) { pesadosActivos++; ok(); } else colaPesados.push(ok); });
+const soltarPesado = () => { const sig = colaPesados.shift(); if (sig) sig(); else pesadosActivos--; };
+
 async function servir(ruta, peticion) {
   const aEntrada = () => peticion.mode === 'navigate' ? Response.redirect(BASE, 302) : new Response('Falta la contraseña', { status: 401 });
   const k = await leer();
   if (!k) return aEntrada();
   let cuerpo = medios.get(ruta);
   if (!cuerpo) {
-    const b = await traerCifrado(BASE + 'c/' + ruta.split('/').map(encodeURIComponent).join('/') + '.bin');
+    const pesado = esPesado(ruta);
+    if (pesado) await turnoPesado();
+    let b;
+    try { b = await traerCifrado(BASE + 'c/' + ruta.split('/').map(encodeURIComponent).join('/') + '.bin'); } finally { if (pesado) soltarPesado(); }
     if (!b) return new Response('No existe', { status: 404 });
     try { cuerpo = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(b, 0, 12) }, k, new Uint8Array(b, 12)); }
     catch (err) { llave = null; await guardar(null); return aEntrada(); }      // la contraseña cambió: se vuelve a pedir
